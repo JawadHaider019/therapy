@@ -162,6 +162,7 @@ export default function AssessmentView({
         </p>
 
         <QuestionStepper
+          key="about_you"
           items={PROFILE_QUESTIONS}
           answers={profile}
           onAnswer={(id, value) => setProfile((prev) => ({ ...prev, [id]: value }))}
@@ -201,6 +202,7 @@ export default function AssessmentView({
       )}
 
       <QuestionStepper
+        key="questions"
         items={ALL_BASELINE_ITEMS}
         answers={answers}
         onAnswer={(id, value) => setAnswers((prev) => ({ ...prev, [id]: value }))}
