@@ -51,17 +51,24 @@ create policy "Users can join couple as member"
   to authenticated
   with check (auth.uid() = user_id);
 
+create or replace function public.is_couple_member(p_couple_id uuid)
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.couple_members
+    where couple_id = p_couple_id and user_id = auth.uid()
+  );
+$$;
+
 drop policy if exists "Members can view couple membership roles" on public.couple_members;
 create policy "Members can view couple membership roles"
   on public.couple_members for select
   to authenticated
-  using (
-    exists (
-      select 1 from public.couple_members cm
-      where cm.couple_id = couple_members.couple_id
-        and cm.user_id = auth.uid()
-    )
-  );
+  using (public.is_couple_member(couple_id));
 
 -- SECURITY DEFINER RPC: aggregates private rows inside Postgres into shared_reports
 -- without ever returning raw partner rows to the client.
