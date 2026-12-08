@@ -26,6 +26,7 @@ export default function DailyExperienceView({
   dayNumber,
   existingReview,
   supportMode = false,
+  ldrMode = false,
   onBack,
   onSubmitReview,
   loading,
@@ -239,6 +240,13 @@ export default function DailyExperienceView({
                     <p className="mt-4 text-xs text-[#6E6863]">
                       Focus on your own habits today—not on monitoring your partner’s response.
                     </p>
+                    {ldrMode && (
+                      <div className="mt-4 p-3.5 rounded-xl bg-[#E8F0EB]/70 border border-[#CFE0D5] text-xs text-[#3E5547] leading-relaxed">
+                        <strong>Long-distance adaptation:</strong> Practice this via a calm voice
+                        note, a dedicated video call with other apps closed, or an asynchronous
+                        check-in that respects both time zones.
+                      </div>
+                    )}
                   </>
                 )}
               </motion.div>

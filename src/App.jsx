@@ -296,6 +296,7 @@ export default function App() {
           dayNumber={selectedDay}
           existingReview={state.myDailyReviews?.[selectedDay]}
           supportMode={mySafety?.level === SAFETY_LEVELS.SUPPORT}
+          ldrMode={state.myProfile?.setting === 'long_distance'}
           onBack={() => setView('dashboard')}
           onSubmitReview={(day, payload) =>
             act((t) => api.submitDailyReview(t, day, payload), { backToDashboard: true })

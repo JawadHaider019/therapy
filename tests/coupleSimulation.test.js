@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { COUPLE_PROFILES, simulateCouple30Days } from '../scripts/simulate-couples.mjs';
 import { SAFETY_LEVELS } from '../src/data/safety.js';
+import { buildProfileReassurance } from '../src/data/profile.js';
+import { UNIVERSAL_RULES } from '../src/data/conversations.js';
+import { CURRICULUM_DAYS } from '../src/data/curriculum.js';
 
 describe('30-Day Multi-Couple Nature Simulation (12 Profiles)', () => {
   const results = COUPLE_PROFILES.map((profile) => simulateCouple30Days(profile));
@@ -52,5 +55,23 @@ describe('30-Day Multi-Couple Nature Simulation (12 Profiles)', () => {
     expect(safetyCouple.safetyB).toBe(SAFETY_LEVELS.SUPPORT);
     expect(safetyCouple.day30Report.holisticStatus.allFeelSafe).toBe(false);
     expect(safetyCouple.day30Report.holisticStatus.allWillingToContinue).toBe(false);
+  });
+
+  it('supports long-distance couples with LDR profile framing, Day 19 rituals, and video-call rules', () => {
+    const ldrCouple = results.find((r) => r.id === 'long_distance_rituals');
+    expect(ldrCouple).toBeDefined();
+    expect(ldrCouple.day1Report.beginningScores.connection_affection).toBeLessThan(3);
+    expect(ldrCouple.day30Report.currentScores.connection_affection).toBeGreaterThan(3.8);
+
+    const ldrNote = buildProfileReassurance({
+      conflictStyle: 'space',
+      currentWeight: 'distance',
+      setting: 'long_distance',
+    });
+    expect(ldrNote.toLowerCase()).toContain('long-distance');
+
+    const day19 = CURRICULUM_DAYS.find((d) => d.day === 19);
+    expect(day19.understanding.toLowerCase()).toContain('long distance');
+    expect(UNIVERSAL_RULES[0].toLowerCase()).toContain('video call');
   });
 });

@@ -36,6 +36,14 @@ export const PROFILE_QUESTIONS = [
       { value: 'hope', label: 'Believing things can genuinely feel warm again' },
     ],
   },
+  {
+    id: 'setting',
+    text: 'Are the two of you currently living in the same place or long-distance?',
+    options: [
+      { value: 'together', label: 'In the same city / living together' },
+      { value: 'long_distance', label: 'Long-distance (different cities or time zones)' },
+    ],
+  },
 ];
 
 const STYLE_NOTES = {
@@ -60,5 +68,9 @@ export function buildProfileReassurance(profile) {
   if (!profile) return null;
   const styleLine = STYLE_NOTES[profile.conflictStyle] || STYLE_NOTES.varies;
   const weightLine = WEIGHT_NOTES[profile.currentWeight] || '';
-  return weightLine ? `${styleLine} ${weightLine}` : styleLine;
+  const ldrLine =
+    profile.setting === 'long_distance'
+      ? ' Because you are long-distance, daily tasks include call, voice-note, and time-zone adaptations.'
+      : '';
+  return `${weightLine ? `${styleLine} ${weightLine}` : styleLine}${ldrLine}`;
 }
