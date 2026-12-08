@@ -1,0 +1,13 @@
+node_modules/
+dist/
+
+# Secrets — never commit API keys
+.env
+.env.local
+.env.*.local
+
+# PRIVATE USER DATA. The local JSON store holds both partners' raw assessment
+# answers, their free-text reflections and their confidential safety-check
+# responses. Committing it would publish exactly what this app promises to keep
+# private. Do not remove this rule.
+server/data/
