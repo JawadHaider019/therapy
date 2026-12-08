@@ -115,17 +115,39 @@ export const supabaseAdapter = {
     const user = await ensureUser();
     const code = inviteCode.trim().toUpperCase();
 
+    if (code.startsWith('TH-')) {
+      throw new Error(
+        'That is a private Recovery Code (TH-...). Use "Restore session with recovery key" instead, or ask your partner for their 6-character Invite Code.'
+      );
+    }
+
     const { data: couple, error: fErr } = await sb
       .from('couples')
       .select('*')
       .eq('invite_code', code)
       .single();
-    if (fErr || !couple) throw new Error('Invite code not found');
+    if (fErr || !couple) throw new Error('Invite code not found. Check the 6-character code and make sure both partners are on the same site.');
+
+    // If this browser is already a member of this couple, re-enter cleanly
+    const { data: existing } = await sb
+      .from('couple_members')
+      .select('role')
+      .eq('couple_id', couple.id)
+      .eq('user_id', user.id)
+      .maybeSingle();
+    if (existing) {
+      return { token: couple.id, partnerId: existing.role, inviteCode: code, coupleId: couple.id };
+    }
 
     const { error: mErr } = await sb
       .from('couple_members')
       .insert({ couple_id: couple.id, user_id: user.id, role: 'B' });
-    if (mErr) throw new Error(mErr.message);
+    if (mErr) {
+      if (/duplicate|unique/i.test(mErr.message)) {
+        throw new Error('Both partner seats are already filled for this invite code.');
+      }
+      throw new Error(mErr.message);
+    }
 
     return { token: couple.id, partnerId: 'B', inviteCode: code, coupleId: couple.id };
   },
@@ -247,10 +269,16 @@ export const supabaseAdapter = {
   },
 
   async restoreSession(recoveryCode) {
+    const code = recoveryCode.trim().toUpperCase();
+    if (code.length <= 8 && !code.startsWith('TH-')) {
+      throw new Error(
+        'That looks like a 6-character Partner Invite Code. Use "Join Partner with Code" instead.'
+      );
+    }
     const sb = getSupabase();
     await ensureUser();
     const { data, error } = await sb.rpc('restore_session_by_code', {
-      p_recovery_code: recoveryCode.trim(),
+      p_recovery_code: code,
     });
     if (error || !data?.coupleId) {
       throw new Error(error?.message || 'Recovery code not found');

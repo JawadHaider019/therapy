@@ -17,6 +17,7 @@ import { conversationForStage, JOINT_CONVERSATIONS } from './data/conversations'
 import { SAFETY_LEVELS } from './data/safety';
 
 const STORAGE_KEY = 'therapy_renewal_session';
+const STATE_STORAGE_KEY = 'therapy_renewal_state';
 
 export default function App() {
   const [session, setSession] = useState(() => {
@@ -27,7 +28,14 @@ export default function App() {
       return null;
     }
   });
-  const [state, setState] = useState(null);
+  const [state, setState] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STATE_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
   const [view, setView] = useState('dashboard');
   const [activeTab, setActiveTab] = useState('today');
   const [selectedDay, setSelectedDay] = useState(1);
@@ -42,8 +50,12 @@ export default function App() {
 
   const persistSession = (next) => {
     setSession(next);
-    if (next) localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    else localStorage.removeItem(STORAGE_KEY);
+    if (next) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } else {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(STATE_STORAGE_KEY);
+    }
   };
 
   const refreshState = useCallback(async (token) => {
@@ -51,7 +63,17 @@ export default function App() {
     setLoading(true);
     setError('');
     try {
-      setState(await api.getState(token));
+      const nextState = await api.getState(token);
+      setState(nextState);
+      localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(nextState));
+      if (nextState?.myRecoveryCode) {
+        setSession((prev) => {
+          if (!prev || prev.recoveryCode === nextState.myRecoveryCode) return prev;
+          const updated = { ...prev, recoveryCode: nextState.myRecoveryCode };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+          return updated;
+        });
+      }
     } catch (err) {
       setError(err.message);
       if (/Invalid|Missing|expired/i.test(err.message)) {
@@ -101,11 +123,14 @@ export default function App() {
       persistSession({ isDemo: false, token: res.token, partnerId: res.partnerId });
     });
 
-  const handleJoinCouple = (inviteCode) =>
-    startSession(async () => {
-      const res = await api.joinCouple(inviteCode);
-      persistSession({ token: res.token, partnerId: res.partnerId });
-    });
+  const handleJoinCouple = useCallback(
+    (inviteCode) =>
+      startSession(async () => {
+        const res = await api.joinCouple(inviteCode);
+        persistSession({ token: res.token, partnerId: res.partnerId });
+      }),
+    []
+  );
 
   const handleRestoreSession = useCallback(
     (recoveryKey) =>
@@ -120,11 +145,15 @@ export default function App() {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const recover = params.get('recover');
+    const join = params.get('join');
     if (recover) {
       window.history.replaceState({}, '', window.location.pathname);
       handleRestoreSession(recover);
+    } else if (join) {
+      window.history.replaceState({}, '', window.location.pathname);
+      handleJoinCouple(join);
     }
-  }, [handleRestoreSession]);
+  }, [handleRestoreSession, handleJoinCouple]);
 
   /** Quick exit — ends the session server-side too, not just in this browser. */
   const handleQuickExit = async () => {

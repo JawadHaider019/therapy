@@ -38,6 +38,7 @@ export default function DashboardView({
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
   const { sharedReport, myDay, myDailyReviews, inSyncWithPartner, mySafety } = state;
   const narrative = sharedReport?.narrative ?? null;
   const activeDayNumber = Math.min(myDay ?? 1, 30);
@@ -108,11 +109,25 @@ export default function DashboardView({
           className="space-y-4"
         >
           {!sharedReport?.ready && (
-            <div className="rounded-2xl bg-[#FAF7F2] border border-[#E2D9CB] p-4 flex items-center justify-between gap-3">
+            <div className="rounded-2xl bg-[#FAF7F2] border border-[#E2D9CB] p-4 space-y-2.5">
               <div className="text-xs text-[#57524E] leading-relaxed">
-                Share invite code <strong className="font-mono text-[#2C2A29]">{state.inviteCode}</strong> with
-                your partner when they’re ready. You can start Day 1 and use all tools right away.
+                Share invite code <strong className="font-mono text-[#2C2A29]">{state.inviteCode}</strong> (or
+                send the invite link below) to your partner when they’re ready. You can start Day 1
+                and use all tools right away.
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const inviteLink = `${window.location.origin}/?join=${encodeURIComponent(state.inviteCode)}`;
+                  navigator.clipboard?.writeText(inviteLink);
+                  setCopiedInvite(true);
+                  setTimeout(() => setCopiedInvite(false), 2500);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white hover:bg-[#F2ECE1] border border-[#E2D9CB] text-xs font-medium text-[#2C2A29] transition cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 text-[#5F826C]" />
+                {copiedInvite ? 'Partner Invite Link Copied' : 'Copy Partner Invite Link'}
+              </button>
             </div>
           )}
           {profileNote && activeDayNumber <= 3 && (
