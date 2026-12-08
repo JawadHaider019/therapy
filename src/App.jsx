@@ -107,12 +107,24 @@ export default function App() {
       persistSession({ token: res.token, partnerId: res.partnerId });
     });
 
-  const handleRestoreSession = (recoveryKey) =>
-    startSession(async () => {
-      const token = recoveryKey.trim();
-      const s = await api.getState(token);
-      persistSession({ token, partnerId: s.partnerId });
-    });
+  const handleRestoreSession = useCallback(
+    (recoveryKey) =>
+      startSession(async () => {
+        const res = await api.restoreSession(recoveryKey.trim());
+        persistSession({ token: res.token, partnerId: res.partnerId });
+      }),
+    []
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const recover = params.get('recover');
+    if (recover) {
+      window.history.replaceState({}, '', window.location.pathname);
+      handleRestoreSession(recover);
+    }
+  }, [handleRestoreSession]);
 
   /** Quick exit — ends the session server-side too, not just in this browser. */
   const handleQuickExit = async () => {
@@ -338,7 +350,7 @@ export default function App() {
             onOpenReport={() => setView('report')}
             onOpenMaintenance={() => setView('maintenance')}
             onDeleteMyData={handleDeleteMyData}
-            recoveryKey={activeToken}
+            recoveryKey={state.myRecoveryCode || activeToken}
           />
 
           {/* Bottom App Tab Bar */}

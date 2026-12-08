@@ -611,30 +611,49 @@ export default function DashboardView({
           )}
 
           {recoveryKey && (
-            <div className="bg-white rounded-3xl border border-[#EAE2D6] p-5">
+            <div className="bg-white rounded-3xl border border-[#EAE2D6] p-5 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <div className="font-serif text-base font-semibold text-[#2C2A29]">
-                    Private Session Recovery Key
+                    Protect Your 30-Day Track
                   </div>
                   <div className="text-xs text-[#6E6863] mt-0.5">
-                    Save this key somewhere private if you ever switch phones or clear browser data.
+                    Save this private code or link to restore your progress on any device—no email
+                    needed. Never share it with anyone else.
                   </div>
                 </div>
                 <KeyRound className="w-4 h-4 text-[#5F826C] shrink-0" />
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(recoveryKey);
-                  setCopiedKey(true);
-                  setTimeout(() => setCopiedKey(false), 2500);
-                }}
-                className="mt-3.5 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#F2ECE1] border border-[#E2D9CB] text-xs font-medium text-[#2C2A29] transition cursor-pointer"
-              >
-                <Copy className="w-3.5 h-3.5 text-[#5F826C]" />
-                {copiedKey ? 'Recovery Key Copied' : 'Copy Private Recovery Key'}
-              </button>
+              <div className="px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#E2D9CB] font-mono text-xs text-[#2C2A29] select-all break-all">
+                {recoveryKey}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(recoveryKey);
+                    setCopiedKey('code');
+                    setTimeout(() => setCopiedKey(false), 2500);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#F2ECE1] border border-[#E2D9CB] text-xs font-medium text-[#2C2A29] transition cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5 text-[#5F826C]" />
+                  {copiedKey === 'code' ? 'Code Copied' : 'Copy Recovery Code'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const link = `${window.location.origin}/?recover=${encodeURIComponent(recoveryKey)}`;
+                    navigator.clipboard?.writeText(link);
+                    setCopiedKey('link');
+                    setTimeout(() => setCopiedKey(false), 2500);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E8F0EB] hover:bg-[#DAE7DF] text-xs font-medium text-[#456351] transition cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  {copiedKey === 'link' ? 'Link Copied' : 'Copy Recovery Link'}
+                </button>
+              </div>
             </div>
           )}
 

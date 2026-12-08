@@ -216,3 +216,74 @@ begin
   return jsonb_build_object('deleted', true);
 end;
 $$;
+
+-- Private per-partner recovery code so a user can protect & restore their 30-day track
+-- across devices or cleared browsers without needing an email or password.
+alter table public.couple_members
+  add column if not exists recovery_code text unique default (
+    'TH-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))
+  );
+
+update public.couple_members
+set recovery_code = 'TH-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))
+where recovery_code is null;
+
+create or replace function public.get_my_recovery_code(p_couple_id uuid)
+returns text
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select recovery_code
+  from public.couple_members
+  where couple_id = p_couple_id and user_id = auth.uid()
+  limit 1;
+$$;
+
+create or replace function public.restore_session_by_code(p_recovery_code text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_member record;
+  v_invite text;
+  v_new_uid uuid := auth.uid();
+begin
+  if v_new_uid is null then
+    raise exception 'Not authenticated';
+  end if;
+
+  select * into v_member
+  from public.couple_members
+  where upper(recovery_code) = upper(trim(p_recovery_code))
+  limit 1;
+
+  if not found then
+    raise exception 'Recovery code not found';
+  end if;
+
+  if v_member.user_id <> v_new_uid then
+    update public.private_assessments set user_id = v_new_uid
+      where couple_id = v_member.couple_id and user_id = v_member.user_id;
+    update public.private_daily_reviews set user_id = v_new_uid
+      where couple_id = v_member.couple_id and user_id = v_member.user_id;
+    update public.private_weekly_checkins set user_id = v_new_uid
+      where couple_id = v_member.couple_id and user_id = v_member.user_id;
+    update public.private_extras set user_id = v_new_uid
+      where couple_id = v_member.couple_id and user_id = v_member.user_id;
+    update public.couple_members set user_id = v_new_uid
+      where id = v_member.id;
+  end if;
+
+  select invite_code into v_invite from public.couples where id = v_member.couple_id;
+
+  return jsonb_build_object(
+    'coupleId', v_member.couple_id,
+    'partnerId', v_member.role,
+    'inviteCode', v_invite
+  );
+end;
+$$;

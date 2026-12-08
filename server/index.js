@@ -349,6 +349,7 @@ app.get('/api/me/state', authenticate, async (req, res) => {
     reassessmentDue,
     completedAt: progress.completedAt,
     myPause: pauseActive ? myPause : null,
+    myRecoveryCode: req.token,
 
     // Aggregated, zero-attribution shared report (contains no safety signal):
     sharedReport: { ...progress.sharedReport, narrative },

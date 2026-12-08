@@ -26,6 +26,11 @@ const localApi = {
   setupDemo: () => request('/demo/setup', { method: 'POST' }),
 
   getState: (token) => request('/me/state', { method: 'GET' }, token),
+  restoreSession: async (recoveryCode) => {
+    const token = recoveryCode.trim();
+    const s = await request('/me/state', { method: 'GET' }, token);
+    return { token, partnerId: s.partnerId };
+  },
 
   submitAssessment: (token, payload) => post('/me/assessment', token, payload),
   submitSuitability: (token, payload) => post('/me/suitability', token, payload),

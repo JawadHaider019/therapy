@@ -142,6 +142,7 @@ export const supabaseAdapter = {
       { data: myReviews },
       { data: myCheckins },
       { data: shared },
+      { data: myRecoveryCode },
       extras,
     ] = await Promise.all([
       sb.from('couple_members').select('role').eq('couple_id', coupleId).eq('user_id', user.id).single(),
@@ -151,6 +152,7 @@ export const supabaseAdapter = {
       sb.from('private_daily_reviews').select('*').eq('couple_id', coupleId).eq('user_id', user.id),
       sb.from('private_weekly_checkins').select('*').eq('couple_id', coupleId).eq('user_id', user.id),
       sb.from('shared_reports').select('*').eq('couple_id', coupleId).maybeSingle(),
+      sb.rpc('get_my_recovery_code', { p_couple_id: coupleId }),
       getExtras(coupleId, user.id),
     ]);
 
@@ -239,7 +241,25 @@ export const supabaseAdapter = {
         : null,
       reassessmentDue,
       myPause,
+      myRecoveryCode: myRecoveryCode || coupleId,
       sharedReport: { ...baseShared, narrative },
+    };
+  },
+
+  async restoreSession(recoveryCode) {
+    const sb = getSupabase();
+    await ensureUser();
+    const { data, error } = await sb.rpc('restore_session_by_code', {
+      p_recovery_code: recoveryCode.trim(),
+    });
+    if (error || !data?.coupleId) {
+      throw new Error(error?.message || 'Recovery code not found');
+    }
+    return {
+      token: data.coupleId,
+      partnerId: data.partnerId,
+      inviteCode: data.inviteCode,
+      coupleId: data.coupleId,
     };
   },
 
