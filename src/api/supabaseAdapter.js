@@ -30,7 +30,12 @@ async function ensureUser() {
 }
 
 function generateInviteCode() {
-  return Math.random().toString(36).substring(2, 8).toUpperCase();
+  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 6; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
 }
 
 async function getExtras(coupleId, userId) {
@@ -113,7 +118,9 @@ export const supabaseAdapter = {
   async joinCouple(inviteCode) {
     const sb = getSupabase();
     const user = await ensureUser();
-    const code = inviteCode.trim().toUpperCase();
+    const raw = inviteCode.trim();
+    const joinMatch = raw.match(/[?&]join=([A-Za-z0-9]+)/i);
+    const code = (joinMatch ? joinMatch[1] : raw).replace(/[^A-Za-z0-9-]/g, '').toUpperCase();
 
     if (code.startsWith('TH-')) {
       throw new Error(
