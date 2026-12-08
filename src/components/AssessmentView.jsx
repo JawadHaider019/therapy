@@ -96,7 +96,7 @@ export default function AssessmentView({
           everything that follows.
         </p>
         <div className="mt-2 text-xs text-[#5F826C] font-medium">
-          Next: 3 quick questions about you, then Pre-Day 1 Quiz (~2 min)
+          Next: 4 quick questions about you, then Pre-Day 1 Quiz (~2 min)
         </div>
 
         <div className="mt-6 space-y-3">
