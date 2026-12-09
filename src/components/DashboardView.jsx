@@ -23,6 +23,15 @@ import { SAFETY_LEVELS } from '../data/safety';
 import { buildProfileReassurance } from '../data/profile';
 import DisclaimerBlock from './DisclaimerBlock';
 
+/** "in about 3 hours" / "tomorrow morning", kept vague rather than a countdown. */
+function formatWhen(date) {
+  const hours = Math.max(0, (date.getTime() - Date.now()) / 3600000);
+  if (hours < 1) return 'in under an hour';
+  if (hours < 2) return 'in about an hour';
+  if (hours < 12) return `in about ${Math.round(hours)} hours`;
+  return date.toLocaleString(undefined, { weekday: 'long', hour: 'numeric' });
+}
+
 export default function DashboardView({
   state,
   activeTab = 'today',
@@ -34,16 +43,59 @@ export default function DashboardView({
   onOpenReport,
   onOpenMaintenance,
   onDeleteMyData,
-  recoveryKey,
+  onRevealRecoveryCode,
+  onRotateRecoveryCode,
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
+  // Held in component state only, for as long as the user is looking at it.
+  const [recoveryKey, setRecoveryKey] = useState(null);
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryError, setRecoveryError] = useState('');
+
+  const askForRecoveryCode = async (rotate) => {
+    setRecoveryBusy(true);
+    setRecoveryError('');
+    try {
+      const fn = rotate ? onRotateRecoveryCode : onRevealRecoveryCode;
+      const res = await fn?.();
+      setRecoveryKey(res?.recoveryCode ?? null);
+    } catch (err) {
+      setRecoveryError(err.message || 'Could not load your recovery code.');
+    } finally {
+      setRecoveryBusy(false);
+    }
+  };
   const [copiedInvite, setCopiedInvite] = useState(false);
   const { sharedReport, myDay, myDailyReviews, inSyncWithPartner, mySafety } = state;
+
+  /**
+   * The next day is not open yet. The server enforces this; the UI says so
+   * ahead of time rather than letting someone write a reflection and then
+   * refusing it on submit.
+   */
+  const nextDayAt = state.nextDayAvailableAt ? new Date(state.nextDayAvailableAt) : null;
+  const nextDayLocked = Boolean(nextDayAt && nextDayAt.getTime() > Date.now());
   const narrative = sharedReport?.narrative ?? null;
   const activeDayNumber = Math.min(myDay ?? 1, 30);
   const activeDay = CURRICULUM_DAYS.find((d) => d.day === activeDayNumber);
   const myCompletedCurrent = Boolean(myDailyReviews?.[activeDayNumber]);
+
+  /**
+   * The most recent day BOTH partners have completed. One card, for the newest
+   * shared day, rather than a stack of every day's card — the whole set is
+   * available on the Journey tab.
+   */
+  const mutualAdviceDays = Object.keys(sharedReport?.dailyMutualAdvice || {})
+    .map(Number)
+    .filter((d) => Number.isInteger(d))
+    .sort((a, b) => b - a);
+  const latestMutualAdvice = mutualAdviceDays.length
+    ? sharedReport.dailyMutualAdvice[mutualAdviceDays[0]]
+    : null;
+  /** I have finished a day my partner has not, so its card is still pending. */
+  const awaitingMutualAdvice =
+    latestMutualAdvice != null && mutualAdviceDays[0] < (myDay ?? 1) - 1;
   const programComplete = (myDay ?? 1) > 30;
   const measured = Boolean(sharedReport?.currentScoresMeasured);
   const stageConversation = conversationForStage(currentStage);
@@ -136,28 +188,20 @@ export default function DashboardView({
             </div>
           )}
 
-          {activeDayNumber === 1 && myDailyReviews?.[1] && !sharedReport?.dailyMutualAdvice?.[1] && (
-            <div className="rounded-3xl bg-[#F2ECE1] border border-[#E2D9CB] p-5 shadow-xs">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6863] mb-1">
-                Day 1 Waiting for Partner
-              </div>
-              <p className="text-xs sm:text-sm text-[#2C2A29] leading-relaxed">
-                You’ve completed Day 1 privately. Once your partner completes Day 1, Day 2 will
-                unlock and you will both receive shared advice based on both of your sessions—without
-                revealing what either of you selected.
-              </p>
-            </div>
-          )}
-
-          {sharedReport?.dailyMutualAdvice?.[1] && activeDayNumber <= 2 && (
+          {latestMutualAdvice && (
             <div className="rounded-3xl bg-[#F7EAE7]/70 border border-[#EBD1CC] p-5 shadow-xs">
               <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[#9E4A3E] mb-1.5">
                 <Heart className="w-3.5 h-3.5" />
-                {sharedReport.dailyMutualAdvice[1].headline} (Both Partners)
+                {latestMutualAdvice.headline} (Both Partners)
               </div>
               <p className="text-xs sm:text-sm text-[#2C2A29] leading-relaxed">
-                {sharedReport.dailyMutualAdvice[1].advice}
+                {latestMutualAdvice.advice}
               </p>
+              {awaitingMutualAdvice && (
+                <p className="mt-2.5 text-[11px] text-[#6E6863] leading-relaxed">
+                  The card for your most recent day appears once you have both completed it.
+                </p>
+              )}
             </div>
           )}
 
@@ -234,24 +278,32 @@ export default function DashboardView({
                 {myCompletedCurrent && (
                   <div className="mt-4 flex items-center gap-2 text-xs text-[#5F826C] font-medium">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    {activeDayNumber === 1 && !sharedReport?.dailyMutualAdvice?.[1]
-                      ? 'Day 1 complete. Waiting for your partner to complete Day 1 to unlock Day 2.'
-                      : inSyncWithPartner
-                        ? 'Today is complete. You and your partner are in step.'
-                        : 'Today is complete. Continue whenever you feel ready.'}
+                    {inSyncWithPartner
+                      ? 'Today is complete. You and your partner are in step.'
+                      : 'Today is complete. Continue whenever you feel ready.'}
                   </div>
                 )}
 
                 <button
                   onClick={() => onOpenDay(activeDayNumber)}
-                  className="mt-6 w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-[#5F826C] hover:bg-[#4E6D5A] text-white text-sm font-medium transition cursor-pointer"
+                  disabled={nextDayLocked && !myCompletedCurrent}
+                  className="mt-6 w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-[#5F826C] hover:bg-[#4E6D5A] text-white text-sm font-medium transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-[#5F826C]"
                 >
                   <BookOpen className="w-4 h-4" />
                   {myCompletedCurrent
                     ? `Review Day ${activeDayNumber}`
-                    : `Begin Day ${activeDayNumber} Session`}
-                  <ArrowRight className="w-4 h-4" />
+                    : nextDayLocked
+                      ? `Day ${activeDayNumber} opens ${formatWhen(nextDayAt)}`
+                      : `Begin Day ${activeDayNumber} Session`}
+                  {!nextDayLocked && <ArrowRight className="w-4 h-4" />}
                 </button>
+
+                {nextDayLocked && !myCompletedCurrent && (
+                  <p className="mt-2.5 text-[11px] text-[#6E6863] leading-relaxed text-center">
+                    One day at a time, on purpose — the gap between the days is where the
+                    practice happens. Nothing is lost by waiting.
+                  </p>
+                )}
               </>
             )}
           </div>
@@ -351,13 +403,19 @@ export default function DashboardView({
 
                 <div className="space-y-2">
                   {stageDays.map((d) => {
-                    const isUnlocked = d.day <= currentDay;
+                    // Days already done stay open for re-reading; the current
+                    // day waits if the interval has not elapsed.
+                    const isUnlocked =
+                      d.day < currentDay || (d.day === currentDay && !nextDayLocked);
                     const isCompleted = d.day < currentDay || Boolean(myDailyReviews?.[d.day]);
                     const isCurrent = d.day === currentDay;
 
+                    // Present once both partners have completed that day.
+                    const mutual = sharedReport?.dailyMutualAdvice?.[d.day];
+
                     return (
+                      <div key={d.day} className="space-y-2">
                       <button
-                        key={d.day}
                         disabled={!isUnlocked}
                         onClick={() => isUnlocked && onOpenDay(d.day)}
                         className={`w-full px-4 py-3 rounded-2xl border flex items-center justify-between gap-3 text-left transition ${
@@ -382,6 +440,19 @@ export default function DashboardView({
                           <ArrowRight className="w-4 h-4 shrink-0" />
                         )}
                       </button>
+
+                      {mutual && (
+                        <div className="ml-3 pl-3 border-l-2 border-[#EBD1CC] py-1">
+                          <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#9E4A3E]">
+                            <Heart className="w-3 h-3" />
+                            Both partners
+                          </div>
+                          <p className="mt-1 text-xs text-[#57524E] leading-relaxed">
+                            {mutual.advice}
+                          </p>
+                        </div>
+                      )}
+                      </div>
                     );
                   })}
                 </div>
@@ -625,7 +696,7 @@ export default function DashboardView({
             </button>
           )}
 
-          {recoveryKey && (
+          {onRevealRecoveryCode && (
             <div className="bg-white rounded-3xl border border-[#EAE2D6] p-5 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -633,42 +704,74 @@ export default function DashboardView({
                     Protect Your 30-Day Track
                   </div>
                   <div className="text-xs text-[#6E6863] mt-0.5">
-                    Save this private code or link to restore your progress on any device—no email
-                    needed. Never share it with anyone else.
+                    A private code restores your progress on another device — no email needed.
+                    It is shown only when you ask, because anyone who reads it can open your
+                    private answers. Write it somewhere only you can reach.
                   </div>
                 </div>
                 <KeyRound className="w-4 h-4 text-[#5F826C] shrink-0" />
               </div>
-              <div className="px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#E2D9CB] font-mono text-xs text-[#2C2A29] select-all break-all">
-                {recoveryKey}
-              </div>
-              <div className="flex flex-wrap gap-2">
+
+              {recoveryError && (
+                <div className="text-xs text-[#9E4A3E]">{recoveryError}</div>
+              )}
+
+              {!recoveryKey ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(recoveryKey);
-                    setCopiedKey('code');
-                    setTimeout(() => setCopiedKey(false), 2500);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#F2ECE1] border border-[#E2D9CB] text-xs font-medium text-[#2C2A29] transition cursor-pointer"
+                  disabled={recoveryBusy}
+                  onClick={() => askForRecoveryCode(false)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#F2ECE1] border border-[#E2D9CB] text-xs font-medium text-[#2C2A29] transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                 >
-                  <Copy className="w-3.5 h-3.5 text-[#5F826C]" />
-                  {copiedKey === 'code' ? 'Code Copied' : 'Copy Recovery Code'}
+                  <KeyRound className="w-3.5 h-3.5 text-[#5F826C]" />
+                  {recoveryBusy ? 'Loading…' : 'Show my recovery code'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const link = `${window.location.origin}/?recover=${encodeURIComponent(recoveryKey)}`;
-                    navigator.clipboard?.writeText(link);
-                    setCopiedKey('link');
-                    setTimeout(() => setCopiedKey(false), 2500);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E8F0EB] hover:bg-[#DAE7DF] text-xs font-medium text-[#456351] transition cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  {copiedKey === 'link' ? 'Link Copied' : 'Copy Recovery Link'}
-                </button>
-              </div>
+              ) : (
+                <>
+                  <div className="px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#E2D9CB] font-mono text-xs text-[#2C2A29] select-all break-all">
+                    {recoveryKey}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(recoveryKey);
+                        setCopiedKey('code');
+                        setTimeout(() => setCopiedKey(false), 2500);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#F2ECE1] border border-[#E2D9CB] text-xs font-medium text-[#2C2A29] transition cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-[#5F826C]" />
+                      {copiedKey === 'code' ? 'Code Copied' : 'Copy Recovery Code'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRecoveryKey(null);
+                        setCopiedKey(false);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E8F0EB] hover:bg-[#DAE7DF] text-xs font-medium text-[#456351] transition cursor-pointer"
+                    >
+                      Hide
+                    </button>
+                    {onRotateRecoveryCode && (
+                      <button
+                        type="button"
+                        disabled={recoveryBusy}
+                        onClick={() => askForRecoveryCode(true)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-[#6E6863] hover:bg-[#FAF7F2] border border-transparent hover:border-[#EAE2D6] transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        Replace it
+                      </button>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-[#6E6863] leading-relaxed">
+                    If someone else may have seen this code, replace it — the old one stops
+                    working straight away. There is no recovery link: putting the code in a URL
+                    would leave it in this browser's history, which Quick exit cannot clear.
+                  </div>
+                </>
+              )}
             </div>
           )}
 

@@ -105,12 +105,69 @@ export function evaluatePartnerSafety(screens = []) {
 }
 
 /**
+ * Marks this partner's screens as read, so the automatic support interrupt
+ * stops firing. Resources stay reachable; only the interrupt is suppressed.
+ *
+ * This lives here, and both backends call it, because the field name is a
+ * contract with evaluatePartnerSafety() above and the two had already drifted:
+ * the Supabase path wrote a boolean `acknowledged`, which nothing reads, so
+ * acknowledgement never took and the full-screen support page re-appeared on
+ * every load for someone who had read it and chosen to continue. One function,
+ * one field name, no drift.
+ *
+ * @param {Array} screens - this partner's own screens
+ * @param {string} [at]   - ISO timestamp, for deterministic tests
+ */
+export function acknowledgeScreens(screens = [], at = new Date().toISOString()) {
+  return screens.map((screen) => ({
+    ...screen,
+    acknowledgedAt: screen?.acknowledgedAt || at,
+  }));
+}
+
+/**
  * Whether the screen should be presented now. Asked at intake, then again on
  * each day in SCREEN_DUE_DAYS, because disclosure at intake is the exception
  * rather than the rule.
+ *
+ * A deferral — "not right now" — holds the screen back for deferDays and then
+ * it comes due again. It is not a refusal and it is not recorded as a screen:
+ * nothing is scored, and the person is asked once more when they may be alone.
+ * Deferring forever is allowed too, by deferring each time; the app does not
+ * get to insist.
+ *
+ * @param {number} myDay
+ * @param {Array}  screens   this partner's completed screens
+ * @param {Array}  dueDays   SCREEN_DUE_DAYS
+ * @param {Object} [options]
+ * @param {Array}  [options.deferrals] [{ onDay, deferredOnDay }]
+ * @param {number} [options.deferDays]
  */
-export function isScreenDue(myDay, screens = [], dueDays = []) {
-  if (screens.length === 0) return true;
+export function isScreenDue(myDay, screens = [], dueDays = [], options = {}) {
+  const { deferrals = [], deferDays = 0 } = options;
+  const checkpoint = dueCheckpoint(myDay, screens, dueDays);
+  if (checkpoint === null) return false;
+
+  return !deferrals.some((d) => {
+    if (!d || Number(d.onDay) !== checkpoint) return false;
+    const since = Number(d.deferredOnDay ?? d.onDay);
+    return Number.isFinite(since) && myDay < since + deferDays;
+  });
+}
+
+/**
+ * Which checkpoint is asking: 0 for intake, otherwise the day in dueDays that
+ * has come round, or null when none has.
+ *
+ * The server works this out rather than taking it from the request, so a
+ * deferral is recorded against the checkpoint that is actually outstanding.
+ * If two checkpoints are pending at once — someone who moved several days in
+ * one sitting — the later one stands for both, so deferring answers the
+ * question once instead of asking it twice in a row.
+ */
+export function dueCheckpoint(myDay, screens = [], dueDays = []) {
+  if (screens.length === 0) return 0;
   const last = evaluatePartnerSafety(screens).lastScreenedOnDay;
-  return dueDays.some((d) => myDay >= d && last < d);
+  const pending = dueDays.filter((d) => myDay >= d && last < d);
+  return pending.length > 0 ? Math.max(...pending) : null;
 }

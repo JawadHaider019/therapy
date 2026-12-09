@@ -6,6 +6,15 @@ import { ArrowLeft, ArrowRight, CheckCircle2 } from 'lucide-react';
  * Renders a list of questions strictly one at a time inside a calm card.
  * Clicking an option highlights it and smoothly advances to the next item.
  */
+/**
+ * Sentinel for "I would rather not answer this one".
+ *
+ * It counts as answered, so it does not block the screen, and scoreScreen()
+ * ignores it because it is not a finite number — a declined item cannot raise
+ * or lower a safety level. Declining is not the same as answering "never".
+ */
+export const DECLINED = 'declined';
+
 export default function QuestionStepper({
   items,
   answers,
@@ -16,6 +25,8 @@ export default function QuestionStepper({
   submitLabel = 'Finish & Continue',
   loading = false,
   plain = false,
+  allowDecline = false,
+  declineLabel = 'Prefer not to answer',
 }) {
   const [index, setIndex] = useState(0);
   const timerRef = useRef(null);
@@ -27,6 +38,7 @@ export default function QuestionStepper({
   }, []);
 
   const isAnswered = (val) => val !== undefined && val !== null;
+  const isDeclined = (val) => val === DECLINED;
   const total = items.length;
   const current = items[index];
   const isLast = index === total - 1;
@@ -104,6 +116,18 @@ export default function QuestionStepper({
                 );
               })}
             </div>
+
+            {allowDecline && (
+              <button
+                type="button"
+                onClick={() => handleSelect(DECLINED)}
+                className={`mt-4 text-xs underline underline-offset-2 cursor-pointer ${
+                  isDeclined(selectedValue) ? 'text-[#2C2A29] font-medium' : 'text-[#6E6863]'
+                }`}
+              >
+                {isDeclined(selectedValue) ? `${declineLabel} — selected` : declineLabel}
+              </button>
+            )}
           </motion.div>
         </AnimatePresence>
       </div>

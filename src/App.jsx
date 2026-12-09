@@ -28,14 +28,16 @@ export default function App() {
       return null;
     }
   });
-  const [state, setState] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STATE_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  /**
+   * State is NOT cached. It used to be written to localStorage on every
+   * refresh — the whole payload, which is this partner's safety level, their
+   * suitability verdict, their private reflections and (then) their recovery
+   * code. That blob outlived the server-side session expiry, survived the
+   * browser closing, and was readable by anyone who opened the same browser:
+   * the exact scenario the rest of the architecture is built to defend
+   * against. It bought a faster first paint. It is not worth it.
+   */
+  const [state, setState] = useState(null);
   const [view, setView] = useState('dashboard');
   const [activeTab, setActiveTab] = useState('today');
   const [selectedDay, setSelectedDay] = useState(1);
@@ -54,6 +56,8 @@ export default function App() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     } else {
       localStorage.removeItem(STORAGE_KEY);
+      // Nothing writes this any more; removed so a blob cached by an older
+      // version of the app does not sit in the browser forever.
       localStorage.removeItem(STATE_STORAGE_KEY);
     }
   };
@@ -65,15 +69,6 @@ export default function App() {
     try {
       const nextState = await api.getState(token);
       setState(nextState);
-      localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(nextState));
-      if (nextState?.myRecoveryCode) {
-        setSession((prev) => {
-          if (!prev || prev.recoveryCode === nextState.myRecoveryCode) return prev;
-          const updated = { ...prev, recoveryCode: nextState.myRecoveryCode };
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-          return updated;
-        });
-      }
     } catch (err) {
       setError(err.message);
       if (/Invalid|Missing|expired/i.test(err.message)) {
@@ -182,6 +177,38 @@ export default function App() {
     }
   };
 
+  /**
+   * A session we have not loaded state for yet. Shown because state is no
+   * longer cached in the browser — without this the landing page would flash
+   * on every reload for someone who is already signed in.
+   */
+  if (session && !state) {
+    return (
+      <div className="min-h-screen bg-[#FAF7F2] text-[#2C2A29] flex items-center justify-center px-6">
+        <div className="text-center space-y-3">
+          <div className="inline-flex items-center gap-2 text-xs text-[#5F826C] font-medium">
+            <Lock className="w-3.5 h-3.5" /> Private
+          </div>
+          <div className="font-serif text-lg">Opening your private space…</div>
+          {error && (
+            <div className="text-sm text-[#9E4A3E] max-w-sm">
+              {error}
+              <button
+                onClick={() => refreshState(activeToken)}
+                className="ml-2 underline cursor-pointer"
+              >
+                Try again
+              </button>
+            </div>
+          )}
+          <div className="pt-2">
+            <QuickExit onExit={handleQuickExit} compact />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!session || !state) {
     return (
       <LandingView
@@ -233,6 +260,7 @@ export default function App() {
       <SafetyScreenView
         dayNumber={currentDay}
         onSubmit={(payload) => act((t) => api.submitSafetyScreen(t, payload))}
+        onDefer={() => act((t) => api.deferSafetyScreen(t))}
         onExit={handleQuickExit}
         loading={loading}
       />
@@ -380,7 +408,8 @@ export default function App() {
             onOpenReport={() => setView('report')}
             onOpenMaintenance={() => setView('maintenance')}
             onDeleteMyData={handleDeleteMyData}
-            recoveryKey={state.myRecoveryCode || activeToken}
+            onRevealRecoveryCode={() => api.revealRecoveryCode(activeToken)}
+            onRotateRecoveryCode={() => api.rotateRecoveryCode(activeToken)}
           />
 
           {/* Bottom App Tab Bar */}

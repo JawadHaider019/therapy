@@ -24,8 +24,10 @@
 
 import { DIMENSIONS } from './privacyEngine.js';
 
+/** Also printed at startup, so the log cannot disagree with what is called. */
+export const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const API_KEY = (process.env.GEMINI_API_KEY || '').trim();
-const MODEL = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+const MODEL = (process.env.GEMINI_MODEL || DEFAULT_MODEL).trim();
 const TIMEOUT_MS = Number(process.env.NARRATOR_TIMEOUT_MS || 15000);
 const ENDPOINT = (model) =>
   `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;

@@ -1,8 +1,18 @@
 import { createClient } from '@supabase/supabase-js';
-import { evaluatePartnerSafety, scoreScreen } from '../../server/safetyEngine.js';
-import { generateSharedReport } from '../../server/privacyEngine.js';
+import {
+  acknowledgeScreens,
+  dueCheckpoint,
+  evaluatePartnerSafety,
+  isScreenDue,
+  scoreScreen,
+} from '../../server/safetyEngine.js';
+import {
+  dailyMutualAdviceForDays,
+  generateSharedReport,
+  narrowSharedReportForPartner,
+} from '../../server/privacyEngine.js';
 import { privateEmphasis } from '../../server/personalization.js';
-import { SCREEN_DUE_DAYS } from '../data/safety.js';
+import { SCREEN_DUE_DAYS, SCREEN_DEFER_DAYS } from '../data/safety.js';
 
 const REASSESSMENT_DAYS = [15, 30];
 
@@ -29,13 +39,25 @@ async function ensureUser() {
   return data.user;
 }
 
-function generateInviteCode() {
-  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-  let out = '';
-  for (let i = 0; i < 6; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
+/** Consecutive completed days, plus one. Mirrors partnerDay() in server/index.js. */
+function dayFromReviewDays(dayNumbers = []) {
+  const done = new Set(dayNumbers.map(Number));
+  let day = 1;
+  for (let d = 1; d <= 30; d++) {
+    if (!done.has(d)) break;
+    day = d + 1;
   }
-  return out;
+  return Math.min(day, 31);
+}
+
+async function myDayFor(coupleId, userId) {
+  const sb = getSupabase();
+  const { data } = await sb
+    .from('private_daily_reviews')
+    .select('day_number')
+    .eq('couple_id', coupleId)
+    .eq('user_id', userId);
+  return dayFromReviewDays((data || []).map((r) => r.day_number));
 }
 
 async function getExtras(coupleId, userId) {
@@ -53,6 +75,7 @@ async function getExtras(coupleId, userId) {
       profile: null,
       suitability: null,
       safety_screens: [],
+      safety_deferrals: [],
       reassessments: {},
       hard_days: {},
       conversation_logs: {},
@@ -79,11 +102,24 @@ async function patchExtras(coupleId, patch) {
 }
 
 async function fetchAiNarrative(coupleId, sharedReport, checkinCount) {
-  if (!sharedReport?.ready || sharedReport?.safetyMode) return null;
+  // No safety condition here: the shared report has no safety field to read.
+  // Safety copy is fixed, reviewed text and is never generated -- see
+  // invariant 3 in server/narrator.js.
+  if (!sharedReport?.ready) return null;
   try {
+    // The endpoint requires a session and checks membership of this couple, so
+    // it cannot be used as an open proxy to the project's Gemini key.
+    const sb = getSupabase();
+    const { data: sessionData } = await sb.auth.getSession();
+    const accessToken = sessionData?.session?.access_token;
+    if (!accessToken) return null;
+
     const res = await fetch('/api/narrator', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
       body: JSON.stringify({ coupleId, sharedReport, checkinCount }),
     });
     if (!res.ok) return null;
@@ -95,68 +131,63 @@ async function fetchAiNarrative(coupleId, sharedReport, checkinCount) {
 }
 
 export const supabaseAdapter = {
+  /**
+   * Creates the room inside Postgres. The client has no insert rights on
+   * couples or couple_members, and does not choose the invite code: see
+   * public.create_couple() and generate_invite_code() in
+   * supabase/schema_serverless.sql.
+   */
   async createCouple() {
     const sb = getSupabase();
-    const user = await ensureUser();
-    const inviteCode = generateInviteCode();
+    await ensureUser();
 
-    const { data: couple, error: cErr } = await sb
-      .from('couples')
-      .insert({ invite_code: inviteCode })
-      .select()
-      .single();
-    if (cErr) throw new Error(cErr.message);
+    const { data, error } = await sb.rpc('create_couple');
+    if (error) throw new Error(error.message);
+    if (!data?.coupleId) throw new Error('Could not create a private room. Please try again.');
 
-    const { error: mErr } = await sb
-      .from('couple_members')
-      .insert({ couple_id: couple.id, user_id: user.id, role: 'A' });
-    if (mErr) throw new Error(mErr.message);
-
-    return { token: couple.id, partnerId: 'A', inviteCode, coupleId: couple.id };
+    return {
+      token: data.coupleId,
+      partnerId: data.partnerId,
+      inviteCode: data.inviteCode,
+      coupleId: data.coupleId,
+    };
   },
 
+  /**
+   * Joins by code through public.join_couple_by_code(), which does the lookup,
+   * the membership check and the seat insert in one place. The client cannot
+   * read the couples table, so it cannot enumerate codes.
+   */
   async joinCouple(inviteCode) {
     const sb = getSupabase();
-    const user = await ensureUser();
-    const raw = inviteCode.trim();
+    await ensureUser();
+    const raw = String(inviteCode || '').trim();
     const joinMatch = raw.match(/[?&]join=([A-Za-z0-9]+)/i);
     const code = (joinMatch ? joinMatch[1] : raw).replace(/[^A-Za-z0-9-]/g, '').toUpperCase();
 
     if (code.startsWith('TH-')) {
       throw new Error(
-        'That is a private Recovery Code (TH-...). Use "Restore session with recovery key" instead, or ask your partner for their 6-character Invite Code.'
+        'That is a private Recovery Code (TH-...). Use “Restore session with recovery key” instead, or ask your partner for their Invite Code.'
       );
     }
 
-    const { data: couple, error: fErr } = await sb
-      .from('couples')
-      .select('*')
-      .eq('invite_code', code)
-      .single();
-    if (fErr || !couple) throw new Error('Invite code not found. Check the 6-character code and make sure both partners are on the same site.');
-
-    // If this browser is already a member of this couple, re-enter cleanly
-    const { data: existing } = await sb
-      .from('couple_members')
-      .select('role')
-      .eq('couple_id', couple.id)
-      .eq('user_id', user.id)
-      .maybeSingle();
-    if (existing) {
-      return { token: couple.id, partnerId: existing.role, inviteCode: code, coupleId: couple.id };
-    }
-
-    const { error: mErr } = await sb
-      .from('couple_members')
-      .insert({ couple_id: couple.id, user_id: user.id, role: 'B' });
-    if (mErr) {
-      if (/duplicate|unique/i.test(mErr.message)) {
-        throw new Error('Both partner seats are already filled for this invite code.');
+    const { data, error } = await sb.rpc('join_couple_by_code', { p_invite_code: code });
+    if (error) {
+      if (/not found/i.test(error.message)) {
+        throw new Error(
+          'Invite code not found. Check the code and make sure both partners are on the same site.'
+        );
       }
-      throw new Error(mErr.message);
+      throw new Error(error.message);
     }
+    if (!data?.coupleId) throw new Error('Invite code not found.');
 
-    return { token: couple.id, partnerId: 'B', inviteCode: code, coupleId: couple.id };
+    return {
+      token: data.coupleId,
+      partnerId: data.partnerId,
+      inviteCode: data.inviteCode,
+      coupleId: data.coupleId,
+    };
   },
 
   async getState(coupleId) {
@@ -171,7 +202,8 @@ export const supabaseAdapter = {
       { data: myReviews },
       { data: myCheckins },
       { data: shared },
-      { data: myRecoveryCode },
+      { data: inSync },
+      { data: nextDayAt },
       extras,
     ] = await Promise.all([
       sb.from('couple_members').select('role').eq('couple_id', coupleId).eq('user_id', user.id).single(),
@@ -181,7 +213,9 @@ export const supabaseAdapter = {
       sb.from('private_daily_reviews').select('*').eq('couple_id', coupleId).eq('user_id', user.id),
       sb.from('private_weekly_checkins').select('*').eq('couple_id', coupleId).eq('user_id', user.id),
       sb.from('shared_reports').select('*').eq('couple_id', coupleId).maybeSingle(),
-      sb.rpc('get_my_recovery_code', { p_couple_id: coupleId }),
+      // A boolean, computed in Postgres. Neither partner's day number leaves.
+      sb.rpc('partner_in_sync', { p_couple_id: coupleId }),
+      sb.rpc('next_day_available_at', { p_couple_id: coupleId }),
       getExtras(coupleId, user.id),
     ]);
 
@@ -197,21 +231,25 @@ export const supabaseAdapter = {
       };
     }
 
-    let myDay = 1;
-    for (let d = 1; d <= 30; d++) {
-      if (reviewsMap[d]) {
-        if (d === 1 && !shared?.daily_mutual_advice?.['1']) break;
-        myDay = d + 1;
-      } else {
-        break;
-      }
-    }
+    // No day-1 mutual gate: whoever finished first used to sit at "day 1
+    // complete, come back later" until the other caught up. Progress is per
+    // partner. Only the day-1 shared advice card waits for both.
+    const myDay = dayFromReviewDays(Object.keys(reviewsMap));
 
     const mySafety = evaluatePartnerSafety(extras.safety_screens || []);
-    const screenDaysDone = new Set((extras.safety_screens || []).map((s) => s.onDay));
+    /**
+     * Uses the shared engine rather than its own rule. The rule it had here —
+     * SCREEN_DUE_DAYS.some((d) => myDay >= d && !done.has(d)) — is false on
+     * day 1 for somebody with no screens at all, because the earliest due day
+     * is 10. The intake safety screen, the one that routes a person to support
+     * before the programme starts, never appeared on this backend.
+     */
     const safetyScreenDue =
       Boolean(myAssess) &&
-      SCREEN_DUE_DAYS.some((d) => myDay >= d && !screenDaysDone.has(d));
+      isScreenDue(myDay, extras.safety_screens || [], SCREEN_DUE_DAYS, {
+        deferrals: extras.safety_deferrals || [],
+        deferDays: SCREEN_DEFER_DAYS,
+      });
     const suitabilityDue = Boolean(myAssess) && !extras.suitability;
     const reassessmentDue = REASSESSMENT_DAYS.filter(
       (d) => myDay > d && !extras.reassessments?.[d]
@@ -231,7 +269,12 @@ export const supabaseAdapter = {
           sharedInsights: shared.shared_insights || [],
           recommendedAction: shared.recommended_action,
           customPlan: shared.custom_plan,
-          dailyMutualAdvice: shared.daily_mutual_advice || {},
+          // Rendered here from the day list the RPC stored, with the same
+          // function the Express backend uses.
+          dailyMutualAdvice: dailyMutualAdviceForDays(
+            shared.mutual_days || [],
+            shared.focus_dimension_keys || []
+          ),
           holisticStatus: shared.holistic_status,
           finalRecommendations: shared.final_recommendations || [],
         }
@@ -253,7 +296,8 @@ export const supabaseAdapter = {
       partnerJoined: (members || []).length >= 2,
       partnerAssessed: Boolean(shared?.ready),
       myDay,
-      inSyncWithPartner: false,
+      inSyncWithPartner: Boolean(inSync),
+      nextDayAvailableAt: nextDayAt || null,
       myAssessment: myAssess ? { answers: myAssess.answers } : null,
       myProfile: extras.profile || null,
       myDailyReviews: reviewsMap,
@@ -270,16 +314,41 @@ export const supabaseAdapter = {
         : null,
       reassessmentDue,
       myPause,
-      myRecoveryCode: myRecoveryCode || coupleId,
-      sharedReport: { ...baseShared, narrative },
+      // NO recovery code here: it is a credential, not state. Reading it on
+      // every load put it in localStorage and on screen permanently. Fetch it
+      // deliberately with revealRecoveryCode().
+      // Narrowed on the way out for the same reason the Express path does it:
+      // a per-day advice map keyed by every mutually completed day spells out
+      // where the other partner stopped. Today sync_shared_report() only
+      // writes day 1, so this is a guard on a hole that is not open yet.
+      sharedReport: { ...narrowSharedReportForPartner(baseShared, myDay), narrative },
     };
+  },
+
+  /** Reveals this partner's recovery code, on request only. */
+  async revealRecoveryCode(coupleId) {
+    const sb = getSupabase();
+    await ensureUser();
+    const { data, error } = await sb.rpc('get_my_recovery_code', { p_couple_id: coupleId });
+    if (error) throw new Error(error.message);
+    return { recoveryCode: data };
+  },
+
+  /** Replaces it, for when it has been seen by someone it was not meant for. */
+  async rotateRecoveryCode(coupleId) {
+    const sb = getSupabase();
+    await ensureUser();
+    const { data, error } = await sb.rpc('rotate_my_recovery_code', { p_couple_id: coupleId });
+    if (error) throw new Error(error.message);
+    return { recoveryCode: data, rotated: true };
   },
 
   async restoreSession(recoveryCode) {
     const code = recoveryCode.trim().toUpperCase();
-    if (code.length <= 8 && !code.startsWith('TH-')) {
+    // Recovery codes are prefixed TH-; invite codes are not, and are shorter.
+    if (!code.startsWith('TH-')) {
       throw new Error(
-        'That looks like a 6-character Partner Invite Code. Use "Join Partner with Code" instead.'
+        'That looks like a Partner Invite Code. Use "Join Partner with Code" instead.'
       );
     }
     const sb = getSupabase();
@@ -332,7 +401,7 @@ export const supabaseAdapter = {
         onDay: payload.onDay || 1,
         answers: payload.answers,
         level,
-        acknowledged: false,
+        acknowledgedAt: null,
         submittedAt: new Date().toISOString(),
       },
     ];
@@ -340,13 +409,38 @@ export const supabaseAdapter = {
     return { saved: true, level };
   },
 
-  async acknowledgeSafety(coupleId) {
-    const sb = getSupabase();
+  /**
+   * Marks the support view as read so the automatic interrupt stops firing.
+   * The transformation lives in server/safetyEngine.js so this path and the
+   * Express one cannot drift on the field name again -- they already had.
+   */
+  /**
+   * "Not right now." Holds the screen back for SCREEN_DEFER_DAYS without
+   * scoring anything or telling the partner.
+   */
+  async deferSafetyScreen(coupleId) {
     const user = await ensureUser();
     const current = await getExtras(coupleId, user.id);
-    const screens = (current.safety_screens || []).map((s) => ({ ...s, acknowledged: true }));
+    const screens = current.safety_screens || [];
+    const myDay = await myDayFor(coupleId, user.id);
+    const checkpoint = dueCheckpoint(myDay, screens, SCREEN_DUE_DAYS);
+    if (checkpoint === null) return { saved: true, deferredForDays: 0 };
+
+    await patchExtras(coupleId, {
+      safety_deferrals: [
+        ...(current.safety_deferrals || []),
+        { onDay: checkpoint, deferredOnDay: myDay, deferredAt: new Date().toISOString() },
+      ],
+    });
+    return { saved: true, deferredForDays: SCREEN_DEFER_DAYS };
+  },
+
+  async acknowledgeSafety(coupleId) {
+    const user = await ensureUser();
+    const current = await getExtras(coupleId, user.id);
+    const screens = acknowledgeScreens(current.safety_screens || []);
     await patchExtras(coupleId, { safety_screens: screens });
-    return { acknowledged: true };
+    return { saved: true, mySafety: evaluatePartnerSafety(screens) };
   },
 
   async submitReassessment(coupleId, day, payload) {
@@ -374,6 +468,8 @@ export const supabaseAdapter = {
       usefulness: payload.usefulness,
       private_reflection: payload.privateReflection || '',
     });
+    // enforce_day_pacing() raises here when a day is started early, and its
+    // message is the one the user sees.
     if (error) throw new Error(error.message);
     await sb.rpc('sync_shared_report', { p_couple_id: coupleId });
     return { saved: true };
@@ -389,9 +485,12 @@ export const supabaseAdapter = {
         [dayNumber]: { ...payload, submittedAt: new Date().toISOString() },
       },
     });
+    // Recorded as what it is. It used to be stored as 'not_yet' with
+    // usefulness 3 — a rating the person never gave — because the table did
+    // not allow anything else. It does now.
     return this.submitDailyReview(coupleId, dayNumber, {
-      practised: 'not_yet',
-      usefulness: 3,
+      practised: 'hard_day',
+      usefulness: 0,
       privateReflection: payload.note || '',
     });
   },

@@ -26,7 +26,8 @@ create table if not exists public.private_assessments (
   couple_id uuid not null references public.couples(id) on delete cascade,
   user_id uuid not null references auth.users(id) on delete cascade,
   answers jsonb not null,
-  safety_check jsonb not null default '{"feelsIntimidated": false, "feelsUnsafe": false}'::jsonb,
+  -- NO safety column. Safety answers live in private_extras.safety_screens,
+  -- readable only by the partner who wrote them. See server/safetyEngine.js.
   submitted_at timestamptz not null default now(),
   unique (couple_id, user_id)
 );
@@ -37,8 +38,10 @@ create table if not exists public.private_daily_reviews (
   user_id uuid not null references auth.users(id) on delete cascade,
   day_number integer not null check (day_number between 1 and 30),
   daily_answer text default '',
-  practised text not null check (practised in ('yes', 'partially', 'not_yet')),
-  usefulness integer not null check (usefulness between 1 and 5),
+  -- 'hard_day' is a logged hard day: it advances the day and costs nothing.
+  practised text not null check (practised in ('yes', 'partially', 'not_yet', 'hard_day')),
+  -- 0 means not rated, which is what a hard day leaves behind.
+  usefulness integer not null check (usefulness between 0 and 5),
   private_reflection text default '',
   submitted_at timestamptz not null default now(),
   unique (couple_id, user_id, day_number)
@@ -55,10 +58,17 @@ create table if not exists public.private_weekly_checkins (
   submitted_at timestamptz not null default now()
 );
 
+-- The shared report is the ONE surface both partners can read, so it carries no
+-- safety signal of any kind -- not a flag, not a column, not a nullable hint.
+--
+-- An earlier version had a `safety_mode` column here, set when either partner
+-- disclosed. With exactly two readers, a flag on a shared row discloses who
+-- raised it, and in a controlling relationship that disclosure is itself the
+-- dangerous event. Do not add a safety column to this table: the point is that
+-- there is no channel through which one could be added by accident.
 create table if not exists public.shared_reports (
   couple_id uuid primary key references public.couples(id) on delete cascade,
   ready boolean not null default false,
-  safety_mode boolean not null default false,
   beginning_scores jsonb,
   current_scores jsonb,
   focus_areas jsonb not null default '[]'::jsonb,

@@ -13,18 +13,24 @@ import { LogOut } from 'lucide-react';
  * notes rather than implied away.
  */
 export default function QuickExit({ onExit, compact = false }) {
-  const handle = async () => {
+  const handle = () => {
+    // Started, deliberately not awaited. This used to await the server round
+    // trip before navigating, so on a stalled connection the person stayed on
+    // this page — in the one moment the button exists for — until the request
+    // gave up. The session invalidation is sent with keepalive and completes
+    // after the page is gone.
     try {
-      await onExit?.();
-    } finally {
-      try {
-        window.localStorage.clear();
-        window.sessionStorage.clear();
-      } catch {
-        /* storage may be unavailable; continue leaving regardless */
-      }
-      window.location.replace('https://www.google.com');
+      onExit?.();
+    } catch {
+      /* leaving regardless */
     }
+    try {
+      window.localStorage.clear();
+      window.sessionStorage.clear();
+    } catch {
+      /* storage may be unavailable; continue leaving regardless */
+    }
+    window.location.replace('https://www.google.com');
   };
 
   return (

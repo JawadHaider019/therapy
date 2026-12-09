@@ -12,6 +12,8 @@
  * payload. Do not add a safety parameter here.
  */
 
+import { CURRICULUM_DAYS } from '../src/data/curriculum.js';
+
 export const DIMENSIONS = [
   { key: 'respect_acceptance', label: 'Respect & acceptance' },
   { key: 'emotional_security', label: 'Emotional security' },
@@ -55,6 +57,21 @@ const DIMENSION_GUIDANCE = {
 
 const SCALE_MAX = 5;
 const SCALE_MIN = 1;
+
+const CURRICULUM_BY_DAY = new Map(CURRICULUM_DAYS.map((d) => [d.day, d]));
+
+/** Openings for the shared daily card, rotated so it does not read as a form letter. */
+const SHOWED_UP_LINES = [
+  'Both of you finished this one.',
+  'You both made time for this day.',
+  'Both of you came back for this.',
+  'You both did this one, separately and privately.',
+  'Both of you showed up for this day.',
+];
+
+function lowerFirst(text = '') {
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
 
 /**
  * Computes average 1-5 dimension scores from one partner's answers.
@@ -214,11 +231,20 @@ export function generateSharedReport({
     measurementSource = 'weekly_checkin';
   }
 
-  // Bucketed practice signal. Deliberately coarse: an exact count would let one
-  // partner subtract their own total and derive the other's.
+  /**
+   * Bucketed practice signal. Deliberately coarse: an exact count would let one
+   * partner subtract their own total and derive the other's.
+   *
+   * Hard days come out of the denominator rather than counting as misses. The
+   * programme offers "today was hard" as a way to keep going without doing the
+   * exercise, and promises it costs nothing — but it was landing in the shared
+   * report as an unpractised day and pulling the couple's practice level down.
+   * A day that was explicitly excused is not a day they failed to show up.
+   */
   const practisedCount = dailyReviews.filter((r) => r.practised === 'yes').length;
   const partialCount = dailyReviews.filter((r) => r.practised === 'partially').length;
-  const expected = Math.max(1, (unlockedDay - 1) * 2);
+  const hardDayCount = dailyReviews.filter((r) => r.practised === 'hard_day').length;
+  const expected = Math.max(1, (unlockedDay - 1) * 2 - hardDayCount);
   const ratio = (practisedCount + partialCount * 0.5) / expected;
   const practiceLevel =
     dailyReviews.length === 0 ? 'none' : ratio >= 0.75 ? 'high' : ratio >= 0.4 ? 'moderate' : 'low';
@@ -277,45 +303,76 @@ export function generateSharedReport({
 }
 
 /**
- * Generates blameless, shame-free, inference-proof shared advice once BOTH partners
- * have completed a day's private session.
+ * Shared advice for one day, once BOTH partners have completed that day.
  *
- * Neither partner can ever tell or deduce whether the other clicked "Yes",
- * "Partially", or "Not yet", or what usefulness score they gave—preventing
- * 2-person inference leaks, guilt, or blame while still guiding them forward.
+ * Says only that both of them finished, and what the day was about. It never
+ * reveals whether either answered "Yes", "Partially" or "Not yet", what either
+ * rated the day, what either wrote, or which of them finished first — so there
+ * is nothing here one partner can read as a verdict on the other.
+ *
+ * The wording is deterministic and shared by both backends. It used to be one
+ * fixed paragraph repeated verbatim for every day of the programme; a card
+ * that says the same thing on day 2 and day 27 stops being read by either of
+ * them. Now it names the day's own work and rotates its opening.
+ *
+ * @param {Array}  mutualDays  day numbers both partners have completed
+ * @param {Array}  focusDimensionKeys the couple's focus dimensions, lowest first
  */
-function buildDailyMutualAdvice(dailyReviews = [], focusDimensionKeys = []) {
-  const byDay = new Map();
-  for (const r of dailyReviews) {
-    if (!r || typeof r.day !== 'number') continue;
-    if (!byDay.has(r.day)) byDay.set(r.day, []);
-    byDay.get(r.day).push(r);
-  }
-
+export function dailyMutualAdviceForDays(mutualDays = [], focusDimensionKeys = []) {
   const out = {};
-  const primaryDim = focusDimensionKeys[0];
-  const secondaryDim = focusDimensionKeys[1];
-  const primaryTip = primaryDim ? DIMENSION_GUIDANCE[primaryDim]?.action : null;
-  const secondaryArea = secondaryDim ? DIMENSION_GUIDANCE[secondaryDim]?.area : null;
+  const primary = focusDimensionKeys[0];
+  const secondary = focusDimensionKeys[1];
 
-  for (const [day, list] of byDay.entries()) {
-    if (list.length < 2) continue;
+  for (const raw of mutualDays) {
+    const day = Number(raw);
+    if (!Number.isInteger(day) || day < 1 || day > 30) continue;
 
-    const headline = `Day ${String(day).padStart(2, '0')} Shared Advice`;
-    const coreMessage =
-      'Both of you completed today’s reflection—and showing up is what creates real change. Progress in any relationship comes from small, steady moments of patience, never from perfection or guilt.';
-    const focusLine = primaryTip ? ` Practical next step together: ${primaryTip}` : '';
-    const secondaryLine = secondaryArea
-      ? ` Keep holding gentle space around ${secondaryArea.toLowerCase()}.`
+    const content = CURRICULUM_BY_DAY.get(day);
+    const opener = SHOWED_UP_LINES[day % SHOWED_UP_LINES.length];
+    const subject = content?.title
+      ? ` Today's work was ${lowerFirst(content.title)}.`
       : '';
+
+    // Alternates so consecutive days do not close on the same sentence.
+    let closing = ' Small and repeated beats large and once.';
+    const rotation = day % 3;
+    if (rotation === 1 && primary && DIMENSION_GUIDANCE[primary]) {
+      closing = ` Worth carrying forward together: ${lowerFirst(
+        DIMENSION_GUIDANCE[primary].action
+      )}`;
+    } else if (rotation === 2 && secondary && DIMENSION_GUIDANCE[secondary]) {
+      closing = ` Keep a little room for ${DIMENSION_GUIDANCE[secondary].area.toLowerCase()}.`;
+    }
 
     out[day] = {
       day,
-      headline,
-      advice: `${coreMessage}${focusLine}${secondaryLine}`,
+      headline: `Day ${String(day).padStart(2, '0')} · both of you completed this`,
+      advice: `${opener}${subject}${closing}`,
     };
   }
   return out;
+}
+
+/**
+ * Which days BOTH partners have completed.
+ *
+ * Each partner has at most one review per day, so two reviews for a day means
+ * two different people.
+ */
+export function mutualDaysFromReviews(dailyReviews = []) {
+  const counts = new Map();
+  for (const r of dailyReviews) {
+    if (!r || typeof r.day !== 'number') continue;
+    counts.set(r.day, (counts.get(r.day) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .filter(([, n]) => n >= 2)
+    .map(([day]) => day)
+    .sort((a, b) => a - b);
+}
+
+function buildDailyMutualAdvice(dailyReviews = [], focusDimensionKeys = []) {
+  return dailyMutualAdviceForDays(mutualDaysFromReviews(dailyReviews), focusDimensionKeys);
 }
 
 const DIMENSION_TO_STAGES = {
@@ -349,6 +406,54 @@ function buildCustomPlan(focusDimensionKeys = []) {
       ? `Based on your shared pre-Day 1 quiz, your 30-day plan places extra emphasis on ${primaryAreas.join(' and ')}.`
       : 'Your 30-day plan balances all six stages from foundation to lasting renewal.',
   };
+}
+
+/**
+ * Narrows the shared report to what one partner may see, for that partner's
+ * own payload. Call this on the way out; never store the result.
+ *
+ * The report is computed at the SHARED day — min(dayA, dayB) — and two of its
+ * fields spelled that number out to whoever read the response:
+ *
+ *   • `unlockedDay` was the shared day itself. A partner on day 18 who sees 6
+ *     knows exactly where the other one stopped.
+ *   • `dailyMutualAdvice` is keyed by every day both partners finished, so a
+ *     partner reading it learns where the other one has got to.
+ *
+ * `unlockedDay` is dropped rather than clamped, because clamping it to my own
+ * day would state something untrue about which day the figures describe.
+ *
+ * THE ADVICE MAP IS A DELIBERATE EXCEPTION, and it is worth being plain about
+ * what it costs. The programme shows both partners a card for each day they
+ * have both completed, so the existence of that card necessarily says the
+ * other person completed that day. Entries are limited to days THIS partner
+ * has finished, so the report never describes a day ahead of where they are —
+ * but within their own completed days, the last card they see is the last day
+ * their partner finished. Someone on day 20 whose newest card is day 6 knows
+ * their partner is on day 6.
+ *
+ * That is the price of the feature and it is not hidden: what is disclosed is
+ * completion and nothing else — never an answer, a rating, a reflection, or
+ * who got there first. If the pace disclosure matters more than the daily card
+ * in some deployment, narrow this to day 1 and the card becomes a day-1-only
+ * card again.
+ *
+ * @param {Object} sharedReport - output of generateSharedReport()
+ * @param {number} myDay        - the requesting partner's own day
+ */
+export function narrowSharedReportForPartner(sharedReport, myDay) {
+  if (!sharedReport || typeof sharedReport !== 'object') return sharedReport;
+
+  const advice = sharedReport.dailyMutualAdvice || {};
+  const visible = {};
+  // Days this partner has themselves completed: 1 .. myDay - 1.
+  const furthest = Number.isInteger(Number(myDay)) ? Number(myDay) - 1 : 0;
+  for (const [key, entry] of Object.entries(advice)) {
+    if (Number(key) <= furthest) visible[key] = entry;
+  }
+
+  const { unlockedDay, ...rest } = sharedReport;
+  return { ...rest, dailyMutualAdvice: visible };
 }
 
 function stripNulls(obj) {

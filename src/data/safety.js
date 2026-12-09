@@ -82,6 +82,20 @@ export const SAFETY_ITEMS = [
 /** Program days on which the screen is presented again. */
 export const SCREEN_DUE_DAYS = [10, 20];
 
+/**
+ * How long "not now" lasts, in days.
+ *
+ * The screen used to be an unskippable gate: nine mandatory questions about
+ * threats, fear and coercion, with no way past them but leaving the site. For
+ * the person this screen exists for, that is the worst possible design — they
+ * may be sharing the device, the room, or the moment with the person the
+ * questions are about. Standard practice in abuse screening is to let someone
+ * decline an item and defer the whole thing, and to ask again later.
+ *
+ * Short on purpose: deferring is "ask me when I am alone", not "never ask".
+ */
+export const SCREEN_DEFER_DAYS = 2;
+
 export const SAFETY_LEVELS = {
   NONE: 'none',
   CAUTION: 'caution',
@@ -114,3 +128,7 @@ export const SAFETY_COPY = {
 /** Private note explaining what the screen is for, shown above the items. */
 export const SAFETY_SCREEN_INTRO =
   'These questions are only ever seen by you. Your answers are not scored into the shared report, are not shown to your partner, and do not change anything your partner sees. Answer for what has actually happened, not for how you think things should be.';
+
+/** Shown under the intro, so the way out is visible before the first question. */
+export const SAFETY_SCREEN_OPT_OUT =
+  'You can skip any question, or come back to all of this another time. Nothing is held back from you for skipping, and your partner is not told either way. If now is not a safe or private moment, choose "Not right now".';

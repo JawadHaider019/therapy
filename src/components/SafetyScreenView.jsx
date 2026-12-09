@@ -1,14 +1,31 @@
 import React, { useState } from 'react';
 import { Lock, ShieldCheck } from 'lucide-react';
-import { SAFETY_ITEMS, SAFETY_SCALE, SAFETY_SCREEN_INTRO } from '../data/safety';
+import {
+  SAFETY_ITEMS,
+  SAFETY_SCALE,
+  SAFETY_SCREEN_INTRO,
+  SAFETY_SCREEN_OPT_OUT,
+} from '../data/safety';
 import QuickExit from './QuickExit';
 import QuestionStepper from './QuestionStepper';
 
 /**
  * Behavioural safety screen — presented one question at a time, plain and
  * un-decorated, with every item defaulting to unanswered.
+ *
+ * Any single item can be declined, and the whole screen can be put off. It
+ * used to be a hard gate: nine mandatory questions about threats, fear and
+ * coercion, with no way past them but leaving the site. The person most likely
+ * to need a way out — someone whose partner is in the room, or who is on a
+ * shared device — was the person it trapped.
  */
-export default function SafetyScreenView({ onSubmit, onExit, dayNumber = 1, loading }) {
+export default function SafetyScreenView({
+  onSubmit,
+  onDefer,
+  onExit,
+  dayNumber = 1,
+  loading,
+}) {
   const [answers, setAnswers] = useState({});
 
   return (
@@ -29,7 +46,12 @@ export default function SafetyScreenView({ onSubmit, onExit, dayNumber = 1, load
 
         <div className="p-4 rounded-2xl bg-white border border-[#EAE2D6] flex gap-3 mb-6">
           <Lock className="w-4 h-4 text-[#5F826C] shrink-0 mt-0.5" />
-          <p className="text-xs sm:text-sm text-[#57524E] leading-relaxed">{SAFETY_SCREEN_INTRO}</p>
+          <div className="space-y-2">
+            <p className="text-xs sm:text-sm text-[#57524E] leading-relaxed">
+              {SAFETY_SCREEN_INTRO}
+            </p>
+            <p className="text-xs text-[#6E6863] leading-relaxed">{SAFETY_SCREEN_OPT_OUT}</p>
+          </div>
         </div>
 
         <QuestionStepper
@@ -40,8 +62,23 @@ export default function SafetyScreenView({ onSubmit, onExit, dayNumber = 1, load
           onComplete={() => onSubmit({ answers, onDay: dayNumber })}
           submitLabel="Continue"
           loading={loading}
+          allowDecline
+          declineLabel="I would rather not answer this one"
           plain
         />
+
+        {onDefer && (
+          <div className="mt-6 text-center">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={onDefer}
+              className="text-xs text-[#6E6863] underline underline-offset-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              Not right now
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
